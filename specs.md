@@ -133,6 +133,15 @@ Visualizations include cumulative growth, drawdown, rolling volatility,
 correlation, portfolio weights, calendar-year returns, and the daily excess
 return regression for the rebalanced strategy.
 
+## Sample verification
+
+The backtest keeps only dates with an adjusted closing price for all three
+ETFs so that the portfolio and benchmark are evaluated over the same daily
+intervals. In the verified Yahoo Finance download, URTH, EEM, and ACWI each
+had valid prices on all 2,975 returned trading dates. The filter removed zero
+dates, leaving 2,975 common trading days from January 2, 2015, through
+October 30, 2026. These prices yielded 2,974 daily return observations.
+
 ## Historical results
 
 For the validated run from January 2, 2015, through October 30, 2026:
