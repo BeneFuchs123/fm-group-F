@@ -24,10 +24,11 @@ October 2026. It compares annual rebalancing and buy-and-hold with ACWI.
 The 2026 calendar-year return covers the period through October 30.
 The performance tables show annualized arithmetic return, CAGR, volatility,
 Sharpe ratio, maximum drawdown, tracking error, information ratio, alpha,
-and beta. The primary Sharpe ratio uses the FRED Treasury yield. Annualized
-alpha is the daily excess-return regression intercept multiplied by 252.
-Beta is the slope of the daily regression. The backtest excludes trading
-costs, taxes, and ongoing contributions.
+and beta. The primary Sharpe ratio uses the volatility of excess returns over
+the FRED Treasury yield proxy. Annualized alpha is the daily excess-return
+regression intercept multiplied by 252. Beta is the slope of the daily
+regression. Separate exhibits show 60-month rolling beta and alpha, year-end
+turnover and a trading-cost sensitivity, and a USD 100 monthly savings plan.
 
 The regional analysis produces four figures:
 
@@ -56,3 +57,20 @@ python world_em_backtest.py
 ```
 
 Use the notebook for the regional comparisons and the prospectus figures.
+
+## Run the Streamlit app
+
+Install the requirements as above, then run:
+
+```bash
+streamlit run dashboard.py
+```
+
+The app's default historical view uses the same fixed daily sample and FRED
+DGS3MO risk-free proxy as the notebook. The app and Python script import
+`backtest_core.py`. The notebook includes the calculation code in its cells
+so it can run on its own in Colab. The app caches the public price and FRED
+downloads for one hour per instance.
+
+To deploy on Streamlit Community Cloud, select `dashboard.py` as the entry point
+and use the repository's `requirements.txt`.

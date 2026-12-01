@@ -4,7 +4,21 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
-import yfinance as yf
+from backtest_core import (
+    BENCHMARK_TICKER,
+    EM_TICKER,
+    END_DATE,
+    START_DATE,
+    TARGET_WEIGHTS,
+    WORLD_TICKER,
+    equity_curve_from_returns,
+    load_prices,
+    load_risk_free_returns,
+    money_weighted_return,
+    performance_metrics,
+    simulate_portfolio,
+    simulate_savings_plan,
+)
 
 
 # Page and design
@@ -61,12 +75,6 @@ BENCHMARK = "Global Benchmark"
 PORTFOLIO = "Your Portfolio"
 DEPOSITS = "Total Paid In"
 
-ETF_NAMES = {
-    "URTH": WORLD,
-    "EEM": EM,
-    "ACWI": BENCHMARK,
-}
-
 SERIES_COLORS = {
     PORTFOLIO: WORLD_COLOR,
     BENCHMARK: BENCHMARK_COLOR,
@@ -74,116 +82,41 @@ SERIES_COLORS = {
 }
 
 
-# Market data
+# Historical backtest, using the same inputs and calculations as the notebook
+
+FRED_RATE_MODE = "3-month US Treasury (FRED)"
+CONSTANT_RATE_MODE = "Constant annual rate"
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def load_monthly_prices(cutoff):
-    tickers = list(ETF_NAMES)
+def historical_prices():
+    return load_prices(START_DATE, END_DATE)
 
-    raw = yf.download(
-        tickers,
-        start="2012-01-01",
-        end=cutoff,
-        interval="1d",
-        auto_adjust=True,
-        progress=False,
-        threads=False,
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def historical_risk_free_returns(prices):
+    return load_risk_free_returns(prices.index, START_DATE, END_DATE)
+
+
+def annual_rebalanced_growth(prices, target_weights):
+    close_to_close_returns = prices[target_weights.index].pct_change().iloc[1:]
+    returns, _, _ = simulate_portfolio(
+        close_to_close_returns,
+        target_weights,
+        rebalance_annually=True,
     )
-
-    if raw.empty or "Close" not in raw.columns:
-        raise ValueError("Yahoo Finance returned no adjusted closing prices.")
-
-    prices = raw["Close"].reindex(columns=tickers).sort_index()
-    prices = prices.dropna(how="all")
-
-    if prices.empty:
-        raise ValueError("No ETF price history is available.")
-
-    # Use the same final trading date for all three ETFs each month.
-    monthly = prices.groupby(prices.index.to_period("M")).tail(1).copy()
-    monthly.index = monthly.index.to_period("M")
-
-    common_months = monthly.dropna().index
-    if common_months.empty:
-        raise ValueError("The three ETFs have no common price history.")
-
-    first_month = common_months[0]
-    last_month = pd.Period(cutoff, freq="M") - 1
-    expected = pd.period_range(first_month, last_month, freq="M")
-    monthly = monthly.reindex(expected)
-
-    if monthly.isna().any().any() or (monthly <= 0).any().any():
-        raise ValueError("The common month-end price history is incomplete.")
-
-    if len(monthly) < 13:
-        raise ValueError("At least 13 monthly prices are needed for the backtest.")
-
-    return monthly.rename(columns=ETF_NAMES)
-
-
-# Portfolio calculations
-
-def backtest(prices, world_weight):
-    """Start at 1, allow weights to drift, rebalance after December returns."""
-    target = np.array([world_weight, 1 - world_weight], dtype=float)
-    holdings = target.copy()
-    portfolio_values = [1.0]
-
-    asset_returns = prices[[WORLD, EM]].pct_change().iloc[1:]
-
-    for month, monthly_returns in asset_returns.iterrows():
-        holdings *= 1 + monthly_returns.to_numpy()
-        total = holdings.sum()
-        portfolio_values.append(total)
-
-        if month.month == 12:
-            holdings = total * target
-
     return pd.DataFrame(
         {
-            PORTFOLIO: portfolio_values,
-            BENCHMARK: prices[BENCHMARK] / prices[BENCHMARK].iloc[0],
+            PORTFOLIO: equity_curve_from_returns(returns, prices.index[0]),
+            BENCHMARK: prices[BENCHMARK_TICKER] / prices[BENCHMARK_TICKER].iloc[0],
         },
         index=prices.index,
     )
 
 
-def risk_metrics(values, benchmark_values, annual_rf):
-    returns = values.pct_change().dropna()
-    market = benchmark_values.pct_change().dropna()
-    monthly_rf = (1 + annual_rf) ** (1 / 12) - 1
+# Illustrative projection using user-supplied annual returns
 
-    excess = returns - monthly_rf
-    market_excess = market - monthly_rf
-    active = returns - market
-
-    volatility = returns.std() * np.sqrt(12)
-    tracking_error = active.std() * np.sqrt(12)
-    market_variance = market_excess.var()
-
-    beta = (
-        excess.cov(market_excess) / market_variance
-        if market_variance > 0 else np.nan
-    )
-    alpha = 12 * (excess.mean() - beta * market_excess.mean())
-
-    return {
-        "Annualized average return": 12 * returns.mean(),
-        "Annualized volatility": volatility,
-        "Sharpe ratio": (
-            12 * excess.mean() / volatility if volatility > 0 else np.nan
-        ),
-        "Annualized alpha": alpha,
-        "Beta": beta,
-        "Information ratio": (
-            12 * active.mean() / tracking_error
-            if tracking_error > 0 else np.nan
-        ),
-        "Maximum drawdown": (values / values.cummax() - 1).min(),
-    }
-
-
-def savings_plan(index_values, initial, monthly):
+def projected_savings_plan(index_values, initial, monthly):
     """Apply returns first and add each contribution at month-end."""
     returns = index_values[[PORTFOLIO, BENCHMARK]].pct_change().iloc[1:]
     balances = np.array([initial, initial], dtype=float)
@@ -200,7 +133,7 @@ def savings_plan(index_values, initial, monthly):
     )
 
 
-def projected_index(years, world_weight, world_rate, em_rate, benchmark_rate):
+def projected_index(years, target_weights, world_rate, em_rate, benchmark_rate):
     """Generate a monthly scenario using effective annual return assumptions."""
     months = pd.period_range(
         start=pd.Period(date.today(), freq="M"),
@@ -211,22 +144,27 @@ def projected_index(years, world_weight, world_rate, em_rate, benchmark_rate):
 
     prices = pd.DataFrame(
         {
-            WORLD: (1 + world_rate / 100) ** elapsed_years,
-            EM: (1 + em_rate / 100) ** elapsed_years,
-            BENCHMARK: (1 + benchmark_rate / 100) ** elapsed_years,
+            WORLD_TICKER: (1 + world_rate / 100) ** elapsed_years,
+            EM_TICKER: (1 + em_rate / 100) ** elapsed_years,
+            BENCHMARK_TICKER: (1 + benchmark_rate / 100) ** elapsed_years,
         },
-        index=months,
+        index=months.to_timestamp(how="end").normalize(),
     )
-    return backtest(prices, world_weight)
+    index_values = annual_rebalanced_growth(prices, target_weights)
+    index_values.index = months
+    return index_values
+
 
 
 # Charts
 
 def line_chart(data, y_title):
     plot = data.copy()
-    plot.index = plot.index.to_timestamp(how="end").normalize()
-    plot = plot.rename_axis("Month").reset_index().melt(
-        id_vars="Month",
+    is_projection = isinstance(plot.index, pd.PeriodIndex)
+    if is_projection:
+        plot.index = plot.index.to_timestamp(how="end").normalize()
+    plot = plot.rename_axis("Date").reset_index().melt(
+        id_vars="Date",
         var_name="Series",
         value_name="Value",
     )
@@ -236,7 +174,7 @@ def line_chart(data, y_title):
         alt.Chart(plot)
         .mark_line(strokeWidth=3.5)
         .encode(
-            x=alt.X("Month:T", title=None),
+            x=alt.X("Date:T", title=None),
             y=alt.Y(
                 "Value:Q",
                 title=y_title,
@@ -251,7 +189,7 @@ def line_chart(data, y_title):
                 legend=alt.Legend(orient="bottom", title=None),
             ),
             tooltip=[
-                alt.Tooltip("Month:T", format="%b %Y"),
+                alt.Tooltip("Date:T", format="%b %Y" if is_projection else "%d %b %Y"),
                 alt.Tooltip("Series:N", title="Investment"),
                 alt.Tooltip("Value:Q", title=y_title, format=",.2f"),
             ],
@@ -260,7 +198,8 @@ def line_chart(data, y_title):
         .configure_axis(labelFontSize=15, titleFontSize=16, titlePadding=12)
         .configure_legend(labelFontSize=15, labelLimit=210, symbolSize=130)
     )
-    st.altair_chart(chart, use_container_width=True)
+    with alt.data_transformers.enable("default", max_rows=None):
+        st.altair_chart(chart, width="stretch")
 
 
 def allocation_chart(world_pct, em_pct):
@@ -293,7 +232,7 @@ def allocation_chart(world_pct, em_pct):
         .properties(height=300)
         .configure_legend(labelFontSize=16, labelLimit=220, symbolSize=140)
     )
-    st.altair_chart(donut, use_container_width=True)
+    st.altair_chart(donut, width="stretch")
 
 
 # Sidebar and navigation
@@ -302,26 +241,32 @@ st.title("Emerging Markets Portfolio Lab")
 
 with st.sidebar:
     st.header("Portfolio settings")
-    em_pct = st.slider("Emerging Markets weight (%)", 0, 100, 30)
+    default_em_pct = round(TARGET_WEIGHTS[EM_TICKER] * 100)
+    em_pct = st.slider("Emerging Markets weight (%)", 0, 100, default_em_pct)
     world_pct = 100 - em_pct
-    world_weight = world_pct / 100
+    target_weights = pd.Series(
+        {WORLD_TICKER: world_pct / 100, EM_TICKER: em_pct / 100},
+        dtype=float,
+    )
 
     st.write(
         f"**{world_pct}%** Developed Markets  \n"
         f"**{em_pct}%** Emerging Markets"
     )
-    st.caption("Rebalanced each December.")
+    st.caption("Rebalanced at the last trading close of each year.")
 
     st.divider()
     st.header("Risk assumptions")
-    annual_rf = st.number_input(
-        "Annual risk-free rate (%)",
-        min_value=0.0,
-        max_value=20.0,
-        value=2.0,
-        step=0.25,
-        help="Constant USD rate used to calculate the Sharpe ratio and alpha.",
-    ) / 100
+    rate_mode = st.selectbox("Risk-free rate", [FRED_RATE_MODE, CONSTANT_RATE_MODE])
+    if rate_mode == CONSTANT_RATE_MODE:
+        annual_rf = st.number_input(
+            "Annual risk-free rate (%)",
+            min_value=0.0,
+            max_value=20.0,
+            value=2.0,
+            step=0.25,
+            help="Constant USD rate used for Sharpe, alpha, and beta.",
+        ) / 100
 
 overview, history_tab, risk_tab, savings_tab = st.tabs(
     ["Overview", "Backtest", "Risk & return", "Savings plan"]
@@ -371,25 +316,32 @@ with overview:
     )
 
 
-# Load historical prices once. The projection also works without market data.
+# The projection remains available when a historical source is unavailable.
 
 history = None
 history_error = None
-cutoff = date.today().replace(day=1).isoformat()
 
 try:
     with st.spinner("Loading ETF prices…"):
-        all_prices = load_monthly_prices(cutoff)
+        all_prices = historical_prices()
+    if len(all_prices) < 3:
+        raise ValueError("At least three common price dates are needed.")
 except Exception as error:
     history_error = f"Historical prices are currently unavailable. {error}"
 else:
     with st.sidebar:
         st.divider()
         st.header("Historical period")
-        choices = list(all_prices.index[:-12].astype(str))
-        start = st.selectbox("Starting month", choices, index=0)
+        start = st.date_input(
+            "Start date",
+            value=all_prices.index[0].date(),
+            min_value=all_prices.index[0].date(),
+            max_value=all_prices.index[-3].date(),
+            help="A non-trading date uses the next common closing price.",
+        )
 
-    history = backtest(all_prices.loc[start:], world_weight)
+    selected_prices = all_prices.loc[pd.Timestamp(start):]
+    history = annual_rebalanced_growth(selected_prices, target_weights)
 
 
 # 2. Backtest
@@ -411,14 +363,14 @@ with history_tab:
 
     if history is not None:
         st.write(
-            f"One dollar invested at the end of **{history.index[0]}** was worth "
+            f"One dollar invested at the close on **{history.index[0].date()}** was worth "
             f"**{history[PORTFOLIO].iloc[-1]:.2f} USD** in your portfolio and "
             f"**{history[BENCHMARK].iloc[-1]:.2f} USD** in the global benchmark "
-            f"at the end of **{history.index[-1]}**."
+            f"at the close on **{history.index[-1].date()}**."
         )
         st.caption(
-            "Source: Yahoo Finance via yfinance. Monthly adjusted closing prices "
-            "include dividend and split adjustments. The calculation assumes "
+            "Source: Yahoo Finance via yfinance. Daily adjusted closing prices "
+            "include dividend and split adjustments. The backtest assumes "
             "fractional holdings and excludes trading costs and investor taxes."
         )
 
@@ -431,52 +383,64 @@ with risk_tab:
     if history is None:
         st.warning(history_error)
     else:
-        metrics = pd.DataFrame(
-            {
-                PORTFOLIO: risk_metrics(
-                    history[PORTFOLIO], history[BENCHMARK], annual_rf
-                ),
-                BENCHMARK: risk_metrics(
-                    history[BENCHMARK], history[BENCHMARK], annual_rf
-                ),
-            }
-        )
+        risk_free_returns = None
+        if rate_mode == FRED_RATE_MODE:
+            try:
+                risk_free_returns = historical_risk_free_returns(all_prices)
+            except Exception as error:
+                st.warning(f"FRED rate data are currently unavailable. {error}")
+            rate_caption = "Risk-free proxy: prior available FRED DGS3MO yield over each price interval."
+        else:
+            calendar_days = history.index.to_series().diff().dt.days
+            risk_free_returns = ((1 + annual_rf) ** (calendar_days / 365.25) - 1).dropna()
+            rate_caption = f"Assumed constant annual risk-free rate: {annual_rf:.2%}."
 
-        percentages = {
-            "Annualized average return",
-            "Annualized volatility",
-            "Annualized alpha",
-            "Maximum drawdown",
-        }
+        if risk_free_returns is not None:
+            metrics = pd.DataFrame(
+                {
+                    PORTFOLIO: performance_metrics(
+                        history[PORTFOLIO], risk_free_returns, history[BENCHMARK]
+                    ),
+                    BENCHMARK: performance_metrics(history[BENCHMARK], risk_free_returns),
+                }
+            )
 
-        table = [
-            "| Metric | Your Portfolio | Global Benchmark |",
-            "|:---|---:|---:|",
-        ]
-        for metric, row in metrics.iterrows():
-            fmt = "{:.2%}" if metric in percentages else "{:.2f}"
-            values = [
-                fmt.format(value) if pd.notna(value) else "—"
-                for value in row
+            table = [
+                "| Metric | Your Portfolio | Global Benchmark |",
+                "|:---|---:|---:|",
             ]
-            table.append(f"| {metric} | {values[0]} | {values[1]} |")
+            display_rows = [
+                ("Annualized average return (arithmetic)", "Annualized average return", "{:.2%}"),
+                ("Annualized volatility", "Annualized volatility", "{:.2%}"),
+                ("Sharpe ratio (3-month Treasury)", "Sharpe ratio", "{:.2f}"),
+                ("Alpha (annualized, vs. ACWI)", "Annualized alpha", "{:.2%}"),
+                ("Beta (vs. ACWI)", "Beta", "{:.2f}"),
+                ("Information ratio", "Information ratio", "{:.2f}"),
+                ("Maximum drawdown", "Maximum drawdown", "{:.2%}"),
+            ]
+            for name, label, fmt in display_rows:
+                values = [
+                    fmt.format(value) if pd.notna(value) else "—"
+                    for value in metrics.loc[name]
+                ]
+                table.append(f"| {label} | {values[0]} | {values[1]} |")
 
-        st.markdown("\n".join(table))
-        st.caption(
-            f"Based on {len(history) - 1} monthly returns, ending "
-            f"{history.index[-1]}. Assumed annual risk-free rate: {annual_rf:.2%}."
-        )
+            st.markdown("\n".join(table))
+            st.caption(
+                f"Based on {len(history) - 1:,} daily returns through "
+                f"{history.index[-1].date()}. {rate_caption}"
+            )
 
         with st.expander("How to read these metrics"):
             st.markdown(
                 """
-- **Annualized average return** is the average monthly return multiplied by 12.
-- **Annualized volatility** measures how widely monthly returns fluctuated. It equals the sample standard deviation of monthly returns multiplied by √12.
-- **Sharpe ratio** measures excess return per unit of total volatility.
-- **Annualized alpha** is 12 times the monthly intercept from a regression of portfolio excess returns on benchmark excess returns. Positive alpha indicates historical outperformance after adjusting for beta.
-- **Beta** measures the portfolio’s sensitivity to the global benchmark. A beta above 1 indicates greater sensitivity.
-- **Information ratio** measures average outperformance relative to the benchmark per unit of tracking error. The benchmark’s own ratio is undefined because its tracking error against itself is zero.
-- **Maximum drawdown** is the largest percentage fall from a prior month-end peak. Declines within a month can be larger.
+- **Annualized average return** is the average daily return multiplied by 252.
+- **Annualized volatility** is the sample standard deviation of daily returns multiplied by √252.
+- **Sharpe ratio** is average daily excess return divided by its sample standard deviation, multiplied by √252.
+- **Annualized alpha** is 252 times the daily intercept from a regression of portfolio excess returns on benchmark excess returns.
+- **Beta** measures the portfolio’s response to the benchmark’s excess return and is not annualized.
+- **Information ratio** compares average return above the benchmark with the volatility of that difference.
+- **Maximum drawdown** is the largest percentage decline from an earlier daily closing peak.
 """
             )
 
@@ -493,24 +457,47 @@ with savings_tab:
     )
 
     left, right = st.columns(2)
-    initial = left.number_input(
-        "Initial investment (USD)", min_value=0, value=10_000, step=500
-    )
-    monthly = right.number_input(
-        "Monthly contribution (USD)", min_value=0, value=250, step=25
-    )
+    if mode == "Historical investment":
+        initial = left.number_input(
+            "Additional initial investment (USD)", min_value=0, value=0, step=500
+        )
+        monthly = right.number_input(
+            "Monthly contribution (USD)", min_value=0, value=100, step=25
+        )
+    else:
+        initial = left.number_input(
+            "Initial investment (USD)", min_value=0, value=10_000, step=500
+        )
+        monthly = right.number_input(
+            "Monthly contribution (USD)", min_value=0, value=250, step=25,
+            key="projected_monthly_contribution",
+        )
 
-    plan_index = None
+    plan = None
 
     if mode == "Historical investment":
         if history is None:
             st.warning(history_error)
         else:
-            plan_index = history
+            plan, contributions = simulate_savings_plan(
+                selected_prices,
+                target_weights,
+                monthly_contribution=monthly,
+                initial_investment=initial,
+            )
+            plan = plan.rename(
+                columns={"Portfolio": PORTFOLIO, "ACWI": BENCHMARK, "Total paid in": DEPOSITS}
+            )
             st.write(
-                f"What if you had invested **{initial:,.0f} USD** at the end of "
-                f"**{history.index[0]}** and added **{monthly:,.0f} USD** at "
-                f"each subsequent month-end through **{history.index[-1]}**?"
+                f"Invests **{monthly:,.0f} USD** at the first available closing price "
+                f"of each month from **{plan.index[0].date()}** through "
+                f"**{plan.index[-1].date()}**. Any additional initial investment is "
+                "made with the first contribution."
+            )
+            st.caption(
+                f"Each deposit is split {world_pct}% developed and {em_pct}% emerging. "
+                "Both strategies receive the same deposits. The portfolio rebalances "
+                "at the final trading close of each calendar year."
             )
     else:
         left, right = st.columns(2)
@@ -536,23 +523,34 @@ with savings_tab:
         )
 
         years = retirement_age - investor_age
-        plan_index = projected_index(
-            years, world_weight, world_rate, em_rate, benchmark_rate
+        projection = projected_index(
+            years, target_weights, world_rate, em_rate, benchmark_rate
         )
+        plan = projected_savings_plan(projection, initial, monthly)
         st.caption(
             f"Illustrative {years}-year projection using the annual returns "
-            "entered above. Contributions are invested monthly. "
-            "Values are nominal USD before investor taxes and trading costs."
+            "entered above. Contributions are invested at each month-end at "
+            "prevailing weights. Values are nominal USD before investor taxes "
+            "and trading costs."
         )
 
-    if plan_index is not None:
-        plan = savings_plan(plan_index, initial, monthly)
+    if plan is not None:
         final = plan.iloc[-1]
 
         a, b, c = st.columns(3)
         a.metric("Your portfolio", f"{final[PORTFOLIO]:,.0f} USD")
         b.metric("Global benchmark", f"{final[BENCHMARK]:,.0f} USD")
         c.metric("Total paid in", f"{final[DEPOSITS]:,.0f} USD")
+
+        if mode == "Historical investment":
+            end_date = plan.index[-1]
+            portfolio_mwr = money_weighted_return(contributions, end_date, final[PORTFOLIO])
+            benchmark_mwr = money_weighted_return(contributions, end_date, final[BENCHMARK])
+            if np.isfinite(portfolio_mwr) and np.isfinite(benchmark_mwr):
+                st.caption(
+                    f"Annualized money-weighted return: {portfolio_mwr:.2%} for the portfolio "
+                    f"and {benchmark_mwr:.2%} for ACWI."
+                )
 
         if len(plan) > 1:
             line_chart(plan, "Account value (USD)")
@@ -561,9 +559,3 @@ with savings_tab:
                 "At the selected retirement age, the balance "
                 "equals the initial investment."
             )
-
-        st.caption(
-            "Both investments receive the same deposits. Each deposit buys "
-            "the portfolio at its prevailing weights. The annual rebalance "
-            "restores the target allocation in December."
-        )

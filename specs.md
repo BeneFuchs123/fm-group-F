@@ -54,39 +54,41 @@ the backtest sample.
 
 ## Target investors and investment horizon
 
-The strategy is designed for individual investors seeking long-term capital
-growth through the equity portion of a diversified portfolio. Its intended
-investors have the financial capacity and willingness to absorb substantial
-losses, have no planned near-term withdrawals from this allocation, and
-deliberately want more emerging-market exposure than a broad market-weighted
-portfolio such as ACWI. URTH spreads the majority allocation across developed
-markets, while EEM provides exposure to emerging-market equities through a
-single fund. Annual rebalancing maintains the intended regional allocation
-over time.
+The strategy is designed for students and young working adults who want to
+build wealth through regular contributions to the equity portion of a
+diversified portfolio. It suits investors who can cover near-term spending
+from other assets, have the capacity and willingness to absorb substantial
+equity losses, and deliberately want more emerging-market exposure than a
+broad market-weighted portfolio such as ACWI. URTH spreads the majority
+allocation across developed markets, and EEM holds equities across emerging
+markets. Annual rebalancing maintains the intended regional allocation over
+time.
 
 The intended investment horizon is at least 10 years. This is a planning
 assumption based on the strategy's all-equity exposure and the investor's
 ability to stay invested through prolonged downturns. Losses remain possible
 even over that horizon. The rebalanced portfolio fell 33.50% from peak to
 trough and had a beta of 1.01 against ACWI in the sample, indicating broad
-equity-market sensitivity
-despite the different regional weights. Its historical CAGR of 9.84% also
-trailed ACWI's 10.74%, so an investor should be willing to tolerate periods of
-benchmark underperformance to maintain the chosen emerging-market exposure.
+equity-market sensitivity. Its historical CAGR of 9.84% also trailed ACWI's
+10.74%, so investors who choose the emerging-market tilt need to be willing
+to tolerate periods of benchmark underperformance.
 
 Emerging-market holdings bring additional political, regulatory, liquidity,
-and currency risks. The analysis measures performance in USD, so investors
-with spending needs in another currency also face exchange-rate effects on
-their realized returns. The strategy assumes investors can cover near-term
-spending from other assets.
+and currency risks. The reported results are nominal and measured in USD.
+Investors with spending needs in another currency also face exchange-rate
+effects on realized purchasing power. EEA retail investors may face access
+restrictions where a required Key Information Document is unavailable.
+UCITS ETFs tracking the same regional indexes offer an implementation
+alternative for those investors, with their own costs and realized returns.
+[Interactive Brokers KID guidance](https://www.interactivebrokers.com/support/faq/content/730706561)
 
 ## Portfolio and benchmark rules
 
 - **World allocation:** 70% URTH.
 - **Emerging-markets allocation:** 30% EEM.
-- **Rebalancing:** The primary strategy is reset to 70/30 annually at the
-  calendar-year boundary. A 70/30 buy-and-hold portfolio is included to show
-  the effect of not rebalancing.
+- **Rebalancing:** The primary strategy is reset to 70/30 at the final trading
+  close of each completed calendar year. A 70/30 buy-and-hold portfolio is
+  included to show the effect of allowing the weights to drift.
 - **Benchmark:** ACWI is used as a broad, global, market-cap-weighted equity
   benchmark. A separate benchmark made from the same 70/30 ETFs and rebalanced
   on the same schedule would reproduce the strategy rather than provide an
@@ -102,18 +104,19 @@ validated run is October 30, 2026. The 2026 calendar-year return is therefore
 partial.
 
 Daily simple returns are calculated from the adjusted prices. Portfolio
-returns are calculated using the weights in place at the start of each daily
-interval. At each calendar-year boundary, the primary portfolio is restored
-to its 70/30 target weights for the following year's returns.
+returns use the weights in place at the start of each daily interval. At each
+scheduled year-end close, the day's return is recorded first. The portfolio
+then resets to its 70/30 target for the following trading session. The reset
+uses the calendar, the fixed target and weights observed at that close.
+The simulation assumes execution at closing prices.
 
 The primary Sharpe ratio uses the date-matched 3-month US Treasury yield,
-FRED series DGS3MO. The annualized yield is converted into an approximate
-risk-free return over each price interval. The Sharpe ratio is calculated as
-the mean daily portfolio excess return divided by the standard deviation of
-portfolio daily returns, multiplied by the square root of 252. A zero
-risk-free-rate Sharpe ratio is also reported as a sensitivity check. The
-Treasury yield is a proxy for a risk-free return, not a directly invested
-daily Treasury total-return series.
+FRED series DGS3MO. The annualized yield from the previous trading date is
+converted into an approximate risk-free return over each price interval using
+elapsed calendar days. The Sharpe ratio is the mean daily portfolio excess
+return divided by its sample standard deviation, multiplied by the square
+root of 252. A zero risk-free-rate Sharpe ratio is also reported as a
+sensitivity check. DGS3MO provides a constant-maturity yield proxy.
 
 The analysis reports cumulative return, CAGR, annualized arithmetic average
 return, annualized volatility, Sharpe ratio, maximum drawdown, annualized
@@ -129,14 +132,27 @@ slope and is not annualized. Alpha and beta are not shown for ACWI itself,
 which is the reference portfolio. These estimates are sample-dependent and
 are not forecasts.
 
+Tracking error is the sample standard deviation of daily active returns
+relative to ACWI, annualized using the square root of 252. The information
+ratio divides the annualized arithmetic active return by tracking error.
+
+The rolling market model compounds daily portfolio, ACWI and risk-free
+returns into calendar-month returns and estimates the relationship between
+portfolio and ACWI excess returns over trailing 60-month windows. Rolling
+alpha is the monthly intercept multiplied by 12. Rolling beta is the slope.
+The full-sample daily regression and the rolling monthly regressions use
+different return frequencies and sample windows.
+
 Visualizations include cumulative growth, drawdown, rolling volatility,
-correlation, portfolio weights, calendar-year returns, and the daily excess
-return regression for the rebalanced strategy.
+correlation, portfolio weights, calendar-year returns, and full-sample and
+rolling market-model estimates for the rebalanced strategy.
 
 ## Sample verification
 
-The backtest keeps only dates with an adjusted closing price for all three
-ETFs so that the portfolio and benchmark are evaluated over the same daily
+The backtest checks the download for the requested tickers, reports valid
+date ranges and missing price counts for each ETF, and counts the dates
+removed by the common-sample filter. It keeps only dates with an adjusted closing price for
+all three ETFs so that the portfolio and benchmark use the same daily
 intervals. In the verified Yahoo Finance download, URTH, EEM, and ACWI each
 had valid prices on all 2,975 returned trading dates. The filter removed zero
 dates, leaving 2,975 common trading days from January 2, 2015, through
@@ -144,7 +160,9 @@ October 30, 2026. These prices yielded 2,974 daily return observations.
 
 ## Historical results
 
-For the validated run from January 2, 2015, through October 30, 2026:
+The headline results for January 2, 2015, through October 30, 2026 include
+the effect of fund expenses in ETF prices and exclude investor trading costs
+and taxes.
 
 - The annually rebalanced 70/30 portfolio had a CAGR of **9.84%**, annualized
   volatility of **17.38%**, maximum drawdown of **−33.50%**, and
@@ -168,15 +186,70 @@ the arithmetic measure annualizes the average daily return without accounting
 for compounding and volatility drag. The rebalanced portfolio's beta of 1.01
 indicates approximately one-for-one historical sensitivity to ACWI's daily
 excess returns. Its negative alpha of −0.86% per year indicates that its
-average return was below the one-factor market-model estimate after accounting
-for that exposure. Buy-and-hold shows a similar beta and a negative alpha of
+average excess return fell short of what its estimated market exposure alone
+would imply. Buy-and-hold shows a similar beta and a negative alpha of
 −0.73% per year.
 
-The 70/30 strategy underperformed ACWI over this sample period on CAGR, Sharpe
-ratio, and estimated alpha. These are sample-period observations, not
-forecasts or proof that emerging markets alone caused the difference. A
-formal performance attribution would be required to quantify the contribution
-of each allocation and of rebalancing.
+The rebalanced strategy's active return was −0.73% per year, with tracking
+error of 3.15% and an information ratio of −0.23. The negative ratio reflects
+the shortfall relative to ACWI per unit of variation in active returns. The
+strategy beat ACWI in two of the eleven reported calendar-year periods
+through 2025 (2017 and 2025) and in January–October 2026. Four distinct
+peak-to-recovery drawdown episodes exceeded 20%, with troughs in 2016, 2018, 2020 and 2022. The 2020
+drawdown of 33.50% recovered in August that year. The 27.47% drawdown that
+bottomed in October 2022 took until March 2024 to recover. Rolling 60-month
+beta ranged from about 0.96 to 1.04.
+
+The 70/30 strategy had a lower CAGR and Sharpe ratio than ACWI and a negative
+estimated alpha. A formal performance attribution would be required to
+quantify the contribution of the regional allocation or other sources of
+the shortfall.
+
+## Monthly contributions
+
+The savings illustration invests USD 100 at the first trading close of each
+month, with each contribution split 70/30 between URTH and EEM. Existing
+holdings stay invested and the full portfolio resets to the target weights at
+year-end. The benchmark invests the same cash flows in ACWI on the same
+dates. The illustration uses adjusted daily prices and values both portfolios
+at the last trading close in the sample.
+
+From January 2015 to October 2026, 142 deposits totalled USD 14,200. The
+70/30 portfolio ended at approximately USD 29,216 and ACWI at USD 30,768,
+before investor trading costs and taxes. The annualized money-weighted returns
+(XIRR), which use the actual cash-flow dates, were 11.58% and 12.38%,
+respectively. The lump-sum CAGR measures growth of a single initial
+investment. The contribution schedule gives each deposit a different time in
+the market. Contributions also leave accumulated savings exposed to losses.
+
+## Implementation and costs
+
+At each annual reset, the calculation measures traded value as the sum of
+the absolute changes in the two sleeve weights. Both the purchase and the
+sale count as traded value. Average traded value per reset was 4.02% of the
+portfolio, and the maximum was 9.50% at the 2021 reset. A 4.75% shift between
+the sleeves at that reset produced the two trades.
+
+A separate scenario charges 10 basis points per dollar traded at each
+annual reset. Under this assumption, CAGR falls from 9.836% to 9.832%.
+The scenario covers year-end resets. Entry and exit trades, transaction costs
+on monthly contributions, taxes and currency-conversion charges are outside
+that calculation. Actual costs depend on the investor's broker and may
+matter more for small individual orders.
+
+As of November 30, 2026, URTH and EEM report annual expense ratios of 0.24%
+and 0.72%, giving a target-weighted ratio of 0.384%. ACWI's November 30
+summary prospectus reports 0.30%. Historical ETF prices already reflect
+ongoing fund expenses. The published ratios describe a point-in-time cost
+comparison. [iShares URTH](https://www.ishares.com/us/products/239696/ishares-msci-world-etf-urth),
+[iShares EEM](https://www.ishares.com/us/products/239637/ishares-msci-emerging-markets-etf-eem),
+[ACWI SEC summary prospectus](https://www.sec.gov/Archives/edgar/data/1100663/000119312526481991/d337856d497k.htm)
+
+The iShares Core MSCI World UCITS ETF (IE00B4L5Y983; 0.20%) and iShares MSCI
+EM UCITS ETF (IE00B4L5YC18; 0.18%) have an illustrative target-weighted
+expense ratio of 0.194%. The backtest uses the US-listed funds throughout.
+[iShares World UCITS](https://www.ishares.com/uk/individual/en/products/251882/fund),
+[iShares EM UCITS](https://www.ishares.com/uk/individual/en/products/251858/fund)
 
 ## Regional and sector exhibits
 
@@ -204,8 +277,16 @@ equivalent to MSCI free-float-adjusted investable capitalization.
 ## Limitations
 
 - Historical results do not predict future performance.
-- Trading costs, taxes, and investor cash flows are not modeled.
-- ETF expense ratios are not itemized separately in the backtest.
+- The headline performance table excludes investor trading costs, taxes and
+  cash flows. Separate scenarios illustrate rebalancing costs and monthly
+  contributions.
+- The fixed rule uses no future prices in the simulation. The GDP
+  comparison, country roster and ETF selection are retrospective context
+  for the backtest. The evidence cannot establish that the 30% target would
+  have been chosen at inception.
+- Historical ETF prices reflect actual holdings and changes over time.
+  Selecting ETF vehicles that remain available today can introduce
+  survivorship and selection effects.
 - The 2026 result covers only the period through October 30.
 - The current country and sector holdings snapshots should not be interpreted
   as historical exposures.
@@ -219,9 +300,13 @@ equivalent to MSCI free-float-adjusted investable capitalization.
   calculations, performance charts, regional comparisons, and dated holdings
   exposures.
 - [`world_em_backtest.py`](./world_em_backtest.py) contains the main
-  backtest logic as a Python script.
+  backtest entry point as a Python script.
+- [`backtest_core.py`](./backtest_core.py) provides shared calculations for
+  the script and application. The notebook runs independently in Colab.
+- [`dashboard.py`](./dashboard.py) provides an interactive comparison using
+  the same daily sample and FRED proxy by default.
 - [`requirements.txt`](./requirements.txt) lists the dependencies for the
-  local Python backtest.
+  Python backtest and Streamlit app.
 
 Run the notebook from top to bottom in Google Colab or Jupyter. Its setup cell
 installs `yfinance`. The notebook retrieves price, Treasury, GDP, market-cap,

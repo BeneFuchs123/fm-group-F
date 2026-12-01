@@ -1,173 +1,54 @@
 # %% [markdown]
 # 70/30 MSCI World / Emerging Markets backtest
 #
-# The main strategy starts at 70% URTH (MSCI World) and 30% EEM (MSCI Emerging
-# Markets), then rebalances to those target weights once per calendar year.
-# A no-rebalancing version is included as a secondary comparison. ACWI is the
-# broad, market-cap-weighted global equity benchmark; a separate 70/30
-# benchmark with the same funds and rebalance rule would duplicate the strategy.
+# Annual rebalancing of URTH and EEM at the last trading close of each year.
+# ACWI is the market benchmark. The main table uses USD adjusted daily closes
+# and reports performance before investor trading costs. Separate scenarios
+# model year-end trading costs and a monthly savings plan.
 #
-# Adjusted closing prices are used as a proxy for total returns. The backtest
-# uses USD-listed ETFs, omits trading costs, taxes, and cash flows, and covers
-# January 2015 through October 2026.
-# The primary Sharpe ratio uses a date-matched 3-month U.S. Treasury yield from
-# FRED; a zero-risk-free-rate Sharpe ratio is also shown as a sensitivity check.
-#
-# Sector and country allocation exhibits are not calculated: they require
-# historical holdings data, not just price data.
+# The notebook also includes the regional and holdings exhibits.
 
 # %%
 import numpy as np
 import pandas as pd
-import yfinance as yf
 import matplotlib.pyplot as plt
+
+from backtest_core import (
+    BENCHMARK_TICKER,
+    EM_TICKER,
+    STRATEGY_TICKERS,
+    TARGET_WEIGHTS,
+    TRADING_DAYS_PER_YEAR,
+    WORLD_TICKER,
+    equity_curve_from_returns,
+    load_prices,
+    load_risk_free_returns,
+    market_model_metrics,
+    money_weighted_return,
+    performance_metrics,
+    rebalance_dates,
+    simulate_portfolio,
+    simulate_savings_plan,
+)
 
 plt.rcParams["figure.figsize"] = (10, 6)
 plt.rcParams["axes.grid"] = True
 
 # %%
-START_DATE = "2015-01-01"
-# yfinance treats `end` as exclusive; this includes data through 2026-10-31.
-END_DATE = "2026-11-01"
+prices = load_prices(report_coverage=True)
 
-WORLD_TICKER = "URTH"
-EM_TICKER = "EEM"
-BENCHMARK_TICKER = "ACWI"
-FRED_RISK_FREE_SERIES = "DGS3MO"
-TRADING_DAYS_PER_YEAR = 252
-ROLLING_WINDOW = 252
+daily_risk_free_returns = load_risk_free_returns(prices.index)
 
-STRATEGY_TICKERS = [WORLD_TICKER, EM_TICKER]
-ALL_TICKERS = STRATEGY_TICKERS + [BENCHMARK_TICKER]
-TARGET_WEIGHTS = pd.Series(
-    {WORLD_TICKER: 0.70, EM_TICKER: 0.30},
-    dtype=float,
-)
+ROLLING_WINDOW = TRADING_DAYS_PER_YEAR
 
 # %%
-raw = yf.download(
-    ALL_TICKERS,
-    start=START_DATE,
-    end=END_DATE,
-    auto_adjust=True,
-    progress=False,
-    threads=False,
-)
-
-if raw.empty:
-    raise RuntimeError("Yahoo Finance returned no price data for the selected tickers and dates.")
-
-if isinstance(raw.columns, pd.MultiIndex):
-    close_level = next(
-        (
-            level
-            for level in range(raw.columns.nlevels)
-            if "Close" in raw.columns.get_level_values(level)
-        ),
-        None,
-    )
-    if close_level is None:
-        raise KeyError("The downloaded data has no Close price column.")
-    prices = raw.xs("Close", axis=1, level=close_level)
-else:
-    if "Close" not in raw.columns:
-        raise KeyError("The downloaded data has no Close price column.")
-    prices = raw[["Close"]].rename(columns={"Close": ALL_TICKERS[0]})
-
-missing_tickers = sorted(set(ALL_TICKERS) - set(prices.columns))
-if missing_tickers:
-    raise KeyError(f"Price data is missing ticker(s): {', '.join(missing_tickers)}")
-
-# Keep only dates with prices for every ETF so comparisons use identical dates.
-prices = prices.reindex(columns=ALL_TICKERS).dropna(how="any")
-if len(prices) < 2:
-    raise RuntimeError("At least two common price dates are required for the backtest.")
-
-print(f"Using {prices.index[0].date()} to {prices.index[-1].date()} ({len(prices)} trading days).")
-print(prices.head())
-
-# %%
-# FRED reports DGS3MO as an annualized percent yield. Convert the previous
-# trading day's yield into an approximate return over each price interval.
-fred_url = (
-    "https://fred.stlouisfed.org/graph/fredgraph.csv"
-    f"?id={FRED_RISK_FREE_SERIES}&cosd={START_DATE}&coed={END_DATE}"
-)
-risk_free_data = pd.read_csv(fred_url, index_col=0, parse_dates=True)
-if FRED_RISK_FREE_SERIES not in risk_free_data.columns:
-    raise KeyError(f"FRED data is missing series {FRED_RISK_FREE_SERIES}.")
-
-risk_free_yield = pd.to_numeric(
-    risk_free_data[FRED_RISK_FREE_SERIES],
-    errors="coerce",
-).dropna()
-if risk_free_yield.empty:
-    raise RuntimeError("FRED returned no observations for the risk-free rate series.")
-
-risk_free_yield = risk_free_yield.sort_index().reindex(prices.index).ffill()
-if risk_free_yield.isna().any():
-    raise RuntimeError("FRED risk-free rate data does not cover the backtest start date.")
-
-calendar_days = prices.index.to_series().diff().dt.days
-daily_risk_free_returns = (
-    (1 + risk_free_yield.shift(1) / 100)
-    ** (calendar_days / 365.25)
-    - 1
-).dropna()
-daily_risk_free_returns.name = "3-month Treasury risk-free return"
-
-# %%
-def simulate_portfolio(
-    asset_returns: pd.DataFrame,
-    target_weights: pd.Series,
-    rebalance_annually: bool,
-) -> tuple[pd.Series, pd.DataFrame]:
-    """Simulate daily portfolio returns and closing weights from daily asset returns."""
-    weights = target_weights.astype(float).copy()
-    portfolio_returns = []
-    closing_weights = []
-
-    for position, (date, daily_asset_returns) in enumerate(asset_returns.iterrows()):
-        day_returns = daily_asset_returns[target_weights.index]
-        portfolio_return = float((weights * day_returns).sum())
-        end_values = weights * (1 + day_returns)
-        weights = end_values / (1 + portfolio_return)
-
-        if (
-            rebalance_annually
-            and position + 1 < len(asset_returns)
-            and asset_returns.index[position + 1].year != date.year
-        ):
-            # Rebalance at this calendar-year close for the next year's returns.
-            weights = target_weights.astype(float).copy()
-
-        portfolio_returns.append(portfolio_return)
-        closing_weights.append(weights.copy())
-
-    returns = pd.Series(
-        portfolio_returns,
-        index=asset_returns.index,
-        name="Portfolio return",
-    )
-    weights_over_time = pd.DataFrame(closing_weights, index=asset_returns.index)
-    weights_over_time.columns = target_weights.index
-    return returns, weights_over_time
-
-
-def equity_curve_from_returns(returns: pd.Series, initial_date: pd.Timestamp) -> pd.Series:
-    """Create a growth-of-one series with an initial value on the first price date."""
-    growth = (1 + returns).cumprod()
-    initial_value = pd.Series([1.0], index=pd.DatetimeIndex([initial_date]))
-    return pd.concat([initial_value, growth]).rename(returns.name)
-
-
 asset_returns = prices[STRATEGY_TICKERS].pct_change().dropna()
-strategy_returns, strategy_weights = simulate_portfolio(
+strategy_returns, strategy_weights, strategy_turnover = simulate_portfolio(
     asset_returns,
     TARGET_WEIGHTS,
     rebalance_annually=True,
 )
-buy_and_hold_returns, buy_and_hold_weights = simulate_portfolio(
+buy_and_hold_returns, buy_and_hold_weights, _ = simulate_portfolio(
     asset_returns,
     TARGET_WEIGHTS,
     rebalance_annually=False,
@@ -201,111 +82,11 @@ strategy_weights = pd.concat([initial_weights_row, strategy_weights])
 buy_and_hold_weights = pd.concat([initial_weights_row, buy_and_hold_weights])
 
 # %%
-def market_model_metrics(
-    portfolio_returns: pd.Series,
-    benchmark_returns: pd.Series,
-    risk_free_returns: pd.Series,
-) -> tuple[float, float, pd.Series, pd.Series]:
-    """Return annualized CAPM alpha, beta, and aligned daily excess returns."""
-    aligned_returns = pd.concat(
-        [
-            portfolio_returns.rename("portfolio"),
-            benchmark_returns.rename("benchmark"),
-            risk_free_returns.rename("risk_free"),
-        ],
-        axis="columns",
-        sort=False,
-    ).dropna()
-    if len(aligned_returns) < 2:
-        raise ValueError("At least two aligned return observations are required for alpha and beta.")
-
-    portfolio_excess_returns = aligned_returns["portfolio"] - aligned_returns["risk_free"]
-    benchmark_excess_returns = aligned_returns["benchmark"] - aligned_returns["risk_free"]
-    benchmark_variance = benchmark_excess_returns.var(ddof=1)
-    if not np.isfinite(benchmark_variance) or benchmark_variance <= 0:
-        raise ValueError("Benchmark excess returns must have positive variance to calculate beta.")
-
-    beta = float(portfolio_excess_returns.cov(benchmark_excess_returns) / benchmark_variance)
-    daily_alpha = float(
-        portfolio_excess_returns.mean() - beta * benchmark_excess_returns.mean()
-    )
-    annualized_alpha = daily_alpha * TRADING_DAYS_PER_YEAR
-    return (
-        annualized_alpha,
-        beta,
-        portfolio_excess_returns,
-        benchmark_excess_returns,
-    )
-
-
-def performance_metrics(equity_curve: pd.Series, benchmark: pd.Series | None = None) -> pd.Series:
-    returns = equity_curve.pct_change().dropna()
-    years = (equity_curve.index[-1] - equity_curve.index[0]).days / 365.25
-    daily_volatility = returns.std(ddof=1)
-
-    if years <= 0:
-        raise ValueError("The backtest needs prices covering more than one calendar day.")
-
-    returns_with_risk_free = pd.concat(
-        [
-            returns.rename("portfolio"),
-            daily_risk_free_returns.reindex(returns.index).rename("risk_free"),
-        ],
-        axis="columns",
-        sort=False,
-    ).dropna()
-    excess_returns = returns_with_risk_free["portfolio"] - returns_with_risk_free["risk_free"]
-    sharpe_ratio = (
-        excess_returns.mean() / daily_volatility * np.sqrt(TRADING_DAYS_PER_YEAR)
-        if daily_volatility > 0 and not excess_returns.empty
-        else np.nan
-    )
-    zero_risk_free_sharpe = (
-        returns.mean() / daily_volatility * np.sqrt(TRADING_DAYS_PER_YEAR)
-        if daily_volatility > 0
-        else np.nan
-    )
-    metrics = {
-        "Cumulative return": equity_curve.iloc[-1] / equity_curve.iloc[0] - 1,
-        "CAGR": (equity_curve.iloc[-1] / equity_curve.iloc[0]) ** (1 / years) - 1,
-        "Annualized average return (arithmetic)": returns.mean() * TRADING_DAYS_PER_YEAR,
-        "Annualized volatility": daily_volatility * np.sqrt(TRADING_DAYS_PER_YEAR),
-        "Sharpe ratio (3-month Treasury)": sharpe_ratio,
-        "Sharpe ratio (0% risk-free sensitivity)": zero_risk_free_sharpe,
-        "Maximum drawdown": (equity_curve / equity_curve.cummax() - 1).min(),
-    }
-
-    if benchmark is not None:
-        aligned_returns = pd.concat(
-            [returns.rename("strategy"), benchmark.pct_change().rename("benchmark")],
-            axis="columns",
-            sort=False,
-        ).dropna()
-        active_returns = aligned_returns["strategy"] - aligned_returns["benchmark"]
-        tracking_error = active_returns.std(ddof=1) * np.sqrt(TRADING_DAYS_PER_YEAR)
-        metrics["Annualized active return"] = active_returns.mean() * TRADING_DAYS_PER_YEAR
-        metrics["Tracking error"] = tracking_error
-        metrics["Information ratio"] = (
-            active_returns.mean() / active_returns.std(ddof=1) * np.sqrt(TRADING_DAYS_PER_YEAR)
-            if active_returns.std(ddof=1) > 0
-            else np.nan
-        )
-        annualized_alpha, beta, _, _ = market_model_metrics(
-            returns,
-            benchmark.pct_change().dropna(),
-            daily_risk_free_returns,
-        )
-        metrics["Alpha (annualized, vs. ACWI)"] = annualized_alpha
-        metrics["Beta (vs. ACWI)"] = beta
-
-    return pd.Series(metrics)
-
-
 metrics = pd.DataFrame(
     {
-        "70/30 Annual Rebalance": performance_metrics(strategy_value, benchmark_value),
-        "70/30 Buy-and-Hold": performance_metrics(buy_and_hold_value, benchmark_value),
-        "MSCI ACWI (ACWI)": performance_metrics(benchmark_value),
+        "70/30 Annual Rebalance": performance_metrics(strategy_value, daily_risk_free_returns, benchmark_value),
+        "70/30 Buy-and-Hold": performance_metrics(buy_and_hold_value, daily_risk_free_returns, benchmark_value),
+        "MSCI ACWI (ACWI)": performance_metrics(benchmark_value, daily_risk_free_returns),
     }
 )
 
@@ -336,7 +117,7 @@ for metric in [
             lambda value: f"{value:.2f}" if pd.notna(value) else "N/A"
         )
 
-print("Performance metrics (primary Sharpe uses the daily 3-month Treasury yield):")
+print("Performance metrics before investor trading costs (FRED Treasury yield used for primary Sharpe):")
 print(formatted_metrics.to_string())
 
 # %%
@@ -527,3 +308,148 @@ print("Calendar-year returns:")
 print(calendar_year_returns.to_string(float_format=lambda value: f"{value:.2%}"))
 if prices.index[-1].month < 12:
     print(f"* Partial year through {prices.index[-1].date()}.")
+active_yearly = (
+    calendar_year_returns[strategy_value.name] - calendar_year_returns[benchmark_value.name]
+) * 100
+ax = active_yearly.plot.bar(
+    color=np.where(active_yearly.ge(0), "#1D5673", "#B24945"),
+    figsize=(10, 4),
+)
+ax.axhline(0, color="#545454", linewidth=1)
+ax.set(
+    title="Calendar-year return of the 70/30 strategy minus ACWI",
+    ylabel="Difference (percentage points)", xlabel="",
+)
+ax.tick_params(axis="x", rotation=0)
+if prices.index[-1].month < 12:
+    ax.figure.text(0.01, 0.01, f"* Partial year through {prices.index[-1].date()}.", fontsize=9)
+ax.figure.tight_layout(rect=(0, 0.05, 1, 1))
+plt.show()
+
+# %%
+fig, ax = plt.subplots(figsize=(6, 4))
+_, _, percentages = ax.pie(
+    TARGET_WEIGHTS,
+    labels=["Developed markets (URTH)", "Emerging markets (EEM)"],
+    autopct="%.0f%%", pctdistance=0.79, startangle=90, colors=["#1D5673", "#B56A2B"],
+    wedgeprops={"width": 0.42, "edgecolor": "white"},
+)
+for label in percentages:
+    label.set_color("white")
+    label.set_fontweight("bold")
+ax.set_title("Target allocation")
+fig.tight_layout()
+plt.show()
+
+# %%
+# Rebalance cost sensitivity. Turnover counts purchases and sales.
+COST_PER_TRADED_DOLLAR = 0.001  # 10 basis points
+net_returns, _, _ = simulate_portfolio(
+    asset_returns, TARGET_WEIGHTS, True, cost_per_traded_dollar=COST_PER_TRADED_DOLLAR
+)
+net_value = equity_curve_from_returns(net_returns, prices.index[0]).rename(
+    "After rebalance trading costs"
+)
+turnover = strategy_turnover.loc[rebalance_dates(asset_returns.index)]
+turnover_table = pd.DataFrame(
+    {
+        "One-way turnover (%)": turnover * 50,
+        "Buy + sell (% of pre-cost NAV)": turnover * 100,
+        "Trading cost (bp of NAV)": turnover * COST_PER_TRADED_DOLLAR * 10_000,
+    }
+)
+print("Year-end trading and costs (initial purchase and final sale excluded)")
+print(turnover_table.round(3).to_string())
+print(f"Average buy + sell per reset: {turnover.mean():.2%}.")
+cost_comparison = pd.concat(
+    [
+        strategy_value.rename("Before rebalance trading costs"),
+        net_value,
+    ],
+    axis=1,
+)
+for name, curve in cost_comparison.items():
+    cagr = performance_metrics(curve, daily_risk_free_returns)["CAGR"]
+    print(f"{name}: ending value {curve.iloc[-1]:.5f}, CAGR {cagr:.4%}.")
+
+fig, (growth_axis, drag_axis) = plt.subplots(
+    2, 1, sharex=True, gridspec_kw={"height_ratios": [2, 1]}
+)
+cost_comparison.plot(ax=growth_axis, style=["-", "--"])
+growth_axis.set(title="70/30 growth before and after rebalance trading costs", ylabel="Growth of $1")
+(1 - net_value / strategy_value).mul(10_000).plot(ax=drag_axis, color="#B56A2B")
+drag_axis.set(ylabel="Cumulative cost drag (bp)", xlabel="Date")
+fig.tight_layout()
+plt.show()
+
+# %%
+# Historical example for regular savers. No investor trading costs are charged here.
+savings_balances, savings_contributions = simulate_savings_plan(prices, TARGET_WEIGHTS)
+savings_summary = pd.DataFrame(
+    {
+        "Amount paid in (USD)": savings_contributions.sum(),
+        "Ending balance (USD)": savings_balances[["Portfolio", "ACWI"]].iloc[-1],
+        "Annualized money-weighted return": [
+            money_weighted_return(savings_contributions, prices.index[-1], amount)
+            for amount in savings_balances[["Portfolio", "ACWI"]].iloc[-1]
+        ],
+    }
+)
+print(f"{savings_contributions.gt(0).sum()} deposits at the first trading close of each month.")
+print(savings_summary.to_string(formatters={
+    "Amount paid in (USD)": "{:,.2f}".format,
+    "Ending balance (USD)": "{:,.2f}".format,
+    "Annualized money-weighted return": "{:.2%}".format,
+}))
+ax = savings_balances.plot()
+ax.set(title="Monthly $100 savings plan", ylabel="Account value (USD)", xlabel="Date")
+plt.tight_layout()
+plt.show()
+
+# %%
+# Each underwater stretch counts once, from its preceding high to recovery.
+strategy_drawdown = strategy_value.div(strategy_value.cummax()) - 1
+peaks = strategy_value.index.to_series().where(strategy_drawdown.eq(0)).ffill()
+deep_drawdowns = []
+for peak_date, episode in strategy_drawdown[strategy_drawdown.lt(0)].groupby(peaks):
+    if episode.min() >= -0.20:
+        continue
+    next_position = strategy_value.index.get_loc(episode.index[-1]) + 1
+    recovery = (
+        strategy_value.index[next_position].date()
+        if next_position < len(strategy_value) else "Unrecovered"
+    )
+    deep_drawdowns.append(
+        {"Peak": peak_date.date(), "Trough": episode.idxmin().date(),
+         "Drawdown": f"{episode.min():.2%}", "Recovery": recovery}
+    )
+print("Distinct drawdown episodes deeper than 20%")
+print(pd.DataFrame(deep_drawdowns).to_string(index=False))
+
+# %%
+# Compound each daily series within the same calendar month before subtracting cash.
+monthly_returns = (1 + pd.DataFrame({
+    "Portfolio": strategy_returns,
+    "ACWI": benchmark_returns,
+    "Risk-free": daily_risk_free_returns,
+})).resample(pd.offsets.MonthEnd()).prod() - 1
+monthly_portfolio_excess = monthly_returns["Portfolio"] - monthly_returns["Risk-free"]
+monthly_benchmark_excess = monthly_returns["ACWI"] - monthly_returns["Risk-free"]
+window = 60
+portfolio_window = monthly_portfolio_excess.rolling(window)
+benchmark_window = monthly_benchmark_excess.rolling(window)
+benchmark_variance = benchmark_window.var()
+rolling_beta = portfolio_window.cov(monthly_benchmark_excess) / benchmark_variance.where(benchmark_variance.gt(0))
+rolling_alpha = (portfolio_window.mean() - rolling_beta * benchmark_window.mean()) * 12
+
+print(f"60-month rolling beta: min {rolling_beta.min():.2f}, max {rolling_beta.max():.2f}, "
+      f"latest {rolling_beta.dropna().iloc[-1]:.2f}.")
+fig, (beta_axis, alpha_axis) = plt.subplots(2, 1, sharex=True)
+rolling_beta.dropna().plot(ax=beta_axis, color="#1D5673")
+beta_axis.axhline(1, color="#666666", linestyle="--")
+beta_axis.set(title="Rolling beta and alpha against ACWI (60 monthly observations)", ylabel="Beta")
+(rolling_alpha.dropna() * 100).plot(ax=alpha_axis, color="#438176")
+alpha_axis.axhline(0, color="#666666", linestyle="--")
+alpha_axis.set(ylabel="Alpha (% p.a.)", xlabel="Month end")
+fig.tight_layout()
+plt.show()

@@ -2,3 +2,5 @@ matplotlib
 numpy
 pandas
 yfinance
+streamlit>=1.55,<2
+altair>=5,<7
