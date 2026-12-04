@@ -14,6 +14,7 @@ EM_TICKER = "EEM"
 BENCHMARK_TICKER = "ACWI"
 FRED_RISK_FREE_SERIES = "DGS3MO"
 TRADING_DAYS_PER_YEAR = 252
+COST_PER_TRADED_DOLLAR = 0.001  # 10 basis points
 STRATEGY_TICKERS = [WORLD_TICKER, EM_TICKER]
 ALL_TICKERS = STRATEGY_TICKERS + [BENCHMARK_TICKER]
 TARGET_WEIGHTS = pd.Series({WORLD_TICKER: 0.70, EM_TICKER: 0.30}, dtype=float)
@@ -222,8 +223,10 @@ def simulate_savings_plan(
     target_weights: pd.Series,
     monthly_contribution: float = 100.0,
     initial_investment: float = 0.0,
+    *,
+    cost_per_traded_dollar: float = 0.0,
 ) -> tuple[pd.DataFrame, pd.Series]:
-    """Invest monthly at the first trading close, with the same annual resets."""
+    """Invest each cash budget after purchase fees and charge year-end turnover."""
     tickers = [*target_weights.index, BENCHMARK_TICKER]
     allocation = np.r_[target_weights.to_numpy(), 1.0]
     holdings = np.zeros(len(tickers))
@@ -234,13 +237,17 @@ def simulate_savings_plan(
         name="Contribution (USD)",
     )
     contributions.iloc[0] += initial_investment
+    investable_contributions = contributions / (1 + cost_per_traded_dollar)
     reset_dates = set(rebalance_dates(prices.index))
     closing_balances = []
 
-    for (date, growth), contribution in zip(asset_growth.iterrows(), contributions):
+    for (date, growth), contribution in zip(asset_growth.iterrows(), investable_contributions):
         holdings = holdings * growth.to_numpy() + contribution * allocation
         total = holdings[:-1].sum()
         if date in reset_dates:
+            # Size both legs against pre-cost NAV, as in the lump-sum backtest.
+            traded_value = np.abs(total * allocation[:-1] - holdings[:-1]).sum()
+            total -= cost_per_traded_dollar * traded_value
             holdings[:-1] = total * allocation[:-1]
         closing_balances.append((total, holdings[-1]))
 

@@ -29,6 +29,8 @@ the FRED Treasury yield proxy. Annualized alpha is the daily excess-return
 regression intercept multiplied by 252. Beta is the slope of the daily
 regression. Separate exhibits show 60-month rolling beta and alpha, year-end
 turnover and a trading-cost sensitivity, and a USD 100 monthly savings plan.
+The savings exhibit shows ending balances before and after modeled purchase
+and rebalancing costs.
 
 The regional analysis produces four figures:
 
@@ -71,6 +73,9 @@ DGS3MO risk-free proxy as the notebook. The app and Python script import
 `backtest_core.py`. The notebook includes the calculation code in its cells
 so it can run on its own in Colab. The app caches the public price and FRED
 downloads for one hour per instance.
+
+The historical savings view can include the same trading-cost assumption as
+the notebook.
 
 To deploy on Streamlit Community Cloud, select `dashboard.py` as the entry point
 and use the repository's `requirements.txt`.

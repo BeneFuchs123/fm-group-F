@@ -222,6 +222,17 @@ respectively. The lump-sum CAGR measures growth of a single initial
 investment. The contribution schedule gives each deposit a different time in
 the market. Contributions also leave accumulated savings exposed to losses.
 
+The after-cost savings scenario keeps each monthly cash outflow at USD 100.
+A 10-basis-point fee per dollar traded leaves about USD 99.90 to invest in
+either account. The strategy also pays the same rate on the combined value
+of purchases and sales when resetting to 70/30 at year-end. The traded value
+uses the pre-cost account balance. The benchmark holds ACWI and pays the fee
+on its monthly purchases. The after-cost ending balances were
+**USD 29,179.66 for 70/30** and **USD 30,737.47 for ACWI**, with annualized
+money-weighted returns of **11.56%** and **12.37%**, respectively.
+Money-weighted returns use the full USD 100 deposits. Both ending balances
+are marked to market before taxes and any final sale.
+
 ## Implementation and costs
 
 At each annual reset, the calculation measures traded value as the sum of
@@ -232,10 +243,11 @@ the sleeves at that reset produced the two trades.
 
 A separate scenario charges 10 basis points per dollar traded at each
 annual reset. Under this assumption, CAGR falls from 9.836% to 9.832%.
-The scenario covers year-end resets. Entry and exit trades, transaction costs
-on monthly contributions, taxes and currency-conversion charges are outside
-that calculation. Actual costs depend on the investor's broker and may
-matter more for small individual orders.
+The lump-sum scenario covers year-end resets. The savings scenario above
+also charges fees on new purchases. Both scenarios value the final holdings
+before an exit trade, taxes and currency-conversion charges. Actual costs
+depend on the investor's broker and may matter more for small individual
+orders.
 
 As of November 30, 2026, URTH and EEM report annual expense ratios of 0.24%
 and 0.72%, giving a target-weighted ratio of 0.384%. ACWI's November 30

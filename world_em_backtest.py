@@ -15,6 +15,7 @@ import matplotlib.pyplot as plt
 
 from backtest_core import (
     BENCHMARK_TICKER,
+    COST_PER_TRADED_DOLLAR,
     EM_TICKER,
     STRATEGY_TICKERS,
     TARGET_WEIGHTS,
@@ -343,7 +344,6 @@ plt.show()
 
 # %%
 # Rebalance cost sensitivity. Turnover counts purchases and sales.
-COST_PER_TRADED_DOLLAR = 0.001  # 10 basis points
 net_returns, _, _ = simulate_portfolio(
     asset_returns, TARGET_WEIGHTS, True, cost_per_traded_dollar=COST_PER_TRADED_DOLLAR
 )
@@ -383,27 +383,44 @@ fig.tight_layout()
 plt.show()
 
 # %%
-# Historical example for regular savers. No investor trading costs are charged here.
+# Compare equal cash budgets before and after purchase and rebalancing fees.
 savings_balances, savings_contributions = simulate_savings_plan(prices, TARGET_WEIGHTS)
-savings_summary = pd.DataFrame(
-    {
-        "Amount paid in (USD)": savings_contributions.sum(),
-        "Ending balance (USD)": savings_balances[["Portfolio", "ACWI"]].iloc[-1],
-        "Annualized money-weighted return": [
-            money_weighted_return(savings_contributions, prices.index[-1], amount)
-            for amount in savings_balances[["Portfolio", "ACWI"]].iloc[-1]
-        ],
-    }
+net_savings_balances, _ = simulate_savings_plan(
+    prices, TARGET_WEIGHTS, cost_per_traded_dollar=COST_PER_TRADED_DOLLAR
 )
+savings_scenarios = {
+    "Before trading costs": savings_balances,
+    "After trading costs": net_savings_balances,
+}
+savings_summary = pd.DataFrame([
+    {
+        "Scenario": scenario,
+        "Investment": investment,
+        "Amount paid in (USD)": savings_contributions.sum(),
+        "Ending balance (USD)": balance,
+        "Annualized money-weighted return": money_weighted_return(
+            savings_contributions, prices.index[-1], balance
+        ),
+    }
+    for scenario, balances in savings_scenarios.items()
+    for investment, balance in balances[["Portfolio", "ACWI"]].iloc[-1].items()
+])
 print(f"{savings_contributions.gt(0).sum()} deposits at the first trading close of each month.")
-print(savings_summary.to_string(formatters={
+print(f"After-cost scenario applies {COST_PER_TRADED_DOLLAR:.2%} per dollar traded.")
+print(savings_summary.to_string(index=False, formatters={
     "Amount paid in (USD)": "{:,.2f}".format,
     "Ending balance (USD)": "{:,.2f}".format,
     "Annualized money-weighted return": "{:.2%}".format,
 }))
-ax = savings_balances.plot()
-ax.set(title="Monthly $100 savings plan", ylabel="Account value (USD)", xlabel="Date")
-plt.tight_layout()
+fig, (balance_axis, drag_axis) = plt.subplots(
+    2, 1, sharex=True, gridspec_kw={"height_ratios": [2, 1]}
+)
+net_savings_balances.plot(ax=balance_axis)
+balance_axis.set(title="Monthly $100 savings plan after trading costs", ylabel="Account value (USD)")
+cost_drag = (savings_balances - net_savings_balances)[["Portfolio", "ACWI"]]
+cost_drag.plot(ax=drag_axis)
+drag_axis.set(ylabel="Reduction in value (USD)", xlabel="Date")
+fig.tight_layout()
 plt.show()
 
 # %%

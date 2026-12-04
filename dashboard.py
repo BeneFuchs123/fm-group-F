@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 from backtest_core import (
     BENCHMARK_TICKER,
+    COST_PER_TRADED_DOLLAR,
     EM_TICKER,
     END_DATE,
     START_DATE,
@@ -464,6 +465,7 @@ with savings_tab:
         monthly = right.number_input(
             "Monthly contribution (USD)", min_value=0, value=100, step=25
         )
+        include_trading_costs = st.checkbox("Include modeled trading costs", value=False)
     else:
         initial = left.number_input(
             "Initial investment (USD)", min_value=0, value=10_000, step=500
@@ -474,6 +476,7 @@ with savings_tab:
         )
 
     plan = None
+    account_value_label = "Account value (USD)"
 
     if mode == "Historical investment":
         if history is None:
@@ -484,6 +487,7 @@ with savings_tab:
                 target_weights,
                 monthly_contribution=monthly,
                 initial_investment=initial,
+                cost_per_traded_dollar=COST_PER_TRADED_DOLLAR if include_trading_costs else 0.0,
             )
             plan = plan.rename(
                 columns={"Portfolio": PORTFOLIO, "ACWI": BENCHMARK, "Total paid in": DEPOSITS}
@@ -499,6 +503,13 @@ with savings_tab:
                 "Both strategies receive the same deposits. The portfolio rebalances "
                 "at the final trading close of each calendar year."
             )
+            if include_trading_costs:
+                account_value_label = "Account value after modeled fees (USD)"
+                st.caption(
+                    f"Balances are shown after a modeled fee of {COST_PER_TRADED_DOLLAR:.2%} "
+                    "of the amount traded on purchases in both accounts and on both sides "
+                    "of each year-end portfolio rebalance."
+                )
     else:
         left, right = st.columns(2)
         investor_age = left.slider("Investor age", 18, 80, 25)
@@ -547,13 +558,14 @@ with savings_tab:
             portfolio_mwr = money_weighted_return(contributions, end_date, final[PORTFOLIO])
             benchmark_mwr = money_weighted_return(contributions, end_date, final[BENCHMARK])
             if np.isfinite(portfolio_mwr) and np.isfinite(benchmark_mwr):
+                fee_label = " after modeled fees" if include_trading_costs else ""
                 st.caption(
-                    f"Annualized money-weighted return: {portfolio_mwr:.2%} for the portfolio "
+                    f"The annualized money-weighted return{fee_label} was {portfolio_mwr:.2%} for the portfolio "
                     f"and {benchmark_mwr:.2%} for ACWI."
                 )
 
         if len(plan) > 1:
-            line_chart(plan, "Account value (USD)")
+            line_chart(plan, account_value_label)
         else:
             st.info(
                 "At the selected retirement age, the balance "
